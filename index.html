@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản trị Live Video</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--tx:#1d2433;--mut:#6b7280;--pri:#1565c0;--red:#e53935;--grn:#2e7d32;--bd:#e3e7ee}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:20px 16px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 10px}
+textarea,input{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;font:inherit}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+button{border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer;color:#fff;background:var(--pri)}
+button:hover{filter:brightness(1.1)}
+.b-red{background:var(--red)} .b-grn{background:var(--grn)} .b-gry{background:#9aa3b2}
+.status{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;background:#bbb}
+.dot.on{background:var(--red);animation:p 1.2s infinite}
+@keyframes p{50%{opacity:.3}}
+.list{display:grid;gap:10px}
+.item{display:flex;gap:12px;align-items:center;border:1px solid var(--bd);border-radius:10px;padding:8px}
+.item.live{border-color:var(--red);box-shadow:0 0 0 2px #e5393533}
+.item img{width:120px;height:68px;object-fit:cover;border-radius:6px;background:#000;flex:none}
+.info{flex:1;min-width:0}
+.info b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info small{color:var(--mut);word-break:break-all}
+.acts{display:flex;gap:6px;flex:none}
+.empty{color:var(--mut);text-align:center;padding:20px}
+@media(max-width:600px){.item{flex-wrap:wrap}.item img{width:100%;height:auto;aspect-ratio:16/9}.acts{width:100%}.acts button{flex:1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📺 Quản trị Live Video</h1>
+  <div class="sub">Bấm LIVE để mọi máy đang mở website có gắn script hiện video ngay lập tức.</div>
+
+  <div class="card status">
+    <div class="pill"><span class="dot" id="dot"></span><span id="stTxt">Đang kết nối...</span></div>
+    <button class="b-gry" id="btnStop">⏹ Dừng Live</button>
+  </div>
+
+  <div class="card">
+    <h2>Thêm video YouTube</h2>
+    <textarea id="links" placeholder="Dán nhiều link, mỗi dòng 1 link. Có thể thêm tiêu đề: link | tiêu đề&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx | Thông báo khuyến mãi"></textarea>
+    <div class="row"><button id="btnAdd">➕ Thêm vào danh sách</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Danh sách video (<span id="cnt">0</span>)</h2>
+    <div class="list" id="list"><div class="empty">Chưa có video</div></div>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+// ===== CẤU HÌNH FIREBASE – giống hệt trong live-video-embed.js =====
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAWTD5u6Mq-TWCPRVkxVU9t6fsr5vSTBDU",
+  authDomain: "dulieu03-f6d4c.firebaseapp.com",
+  databaseURL: "https://dulieu03-f6d4c-default-rtdb.firebaseio.com",
+  projectId: "dulieu03-f6d4c",
+    storageBucket: "dulieu03-f6d4c.firebasestorage.app",
+    messagingSenderId: "1068989227473",
+    appId: "1:1068989227473:web:fc833bde964f2c1ad540f0"
+};
+const DB_ROOT = 'idecoLiveVideo';
+
+firebase.initializeApp(FIREBASE_CONFIG);
+const db = firebase.database();
+const videosRef = db.ref(DB_ROOT + '/videos');
+const liveRef = db.ref(DB_ROOT + '/live');
+const $ = id => document.getElementById(id);
+let liveState = null, videos = {};
+
+const ytId = url => {
+  const m = String(url).match(/(?:youtu\.be\/|v=|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : (/^[A-Za-z0-9_-]{11}$/.test(url) ? url : '');
+};
+const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+$('btnAdd').onclick = async () => {
+  const lines = $('links').value.split('\n').map(s => s.trim()).filter(Boolean);
+  let ok = 0, bad = [];
+  for (const line of lines) {
+    const [url, ...t] = line.split('|');
+    const id = ytId(url.trim());
+    if (!id) { bad.push(line); continue; }
+    await videosRef.push({ url: url.trim(), ytId: id, title: t.join('|').trim(), createdAt: Date.now() });
+    ok++;
+  }
+  $('links').value = bad.join('\n');
+  alert(`Đã thêm ${ok} video` + (bad.length ? `\n${bad.length} link không hợp lệ (giữ lại trong ô nhập)` : ''));
+};
+
+$('btnStop').onclick = () => liveRef.update({ active: false });
+
+function goLive(key) {
+  const v = videos[key];
+  liveRef.set({ active: true, videoKey: key, url: v.url, title: v.title || '', startedAt: Date.now() });
+}
+function del(key) {
+  if (!confirm('Xóa video này?')) return;
+  if (liveState && liveState.active && liveState.videoKey === key) liveRef.update({ active: false });
+  videosRef.child(key).remove();
+}
+
+function render() {
+  const keys = Object.keys(videos).sort((a, b) => videos[b].createdAt - videos[a].createdAt);
+  $('cnt').textContent = keys.length;
+  if (!keys.length) { $('list').innerHTML = '<div class="empty">Chưa có video</div>'; return; }
+  $('list').innerHTML = keys.map(k => {
+    const v = videos[k], isLive = liveState && liveState.active && liveState.videoKey === k;
+    return `<div class="item ${isLive ? 'live' : ''}">
+      <img src="https://img.youtube.com/vi/${esc(v.ytId)}/mqdefault.jpg" alt="">
+      <div class="info"><b>${esc(v.title || 'Video ' + v.ytId)}</b><small>${esc(v.url)}</small></div>
+      <div class="acts">
+        ${isLive ? '<button class="b-gry" onclick="liveRef.update({active:false})">⏹ Dừng</button>'
+                 : `<button class="b-grn" onclick="goLive('${k}')">🔴 LIVE</button>`}
+        <button class="b-red" onclick="del('${k}')">🗑 Xóa</button>
+      </div></div>`;
+  }).join('');
+}
+
+videosRef.on('value', s => { videos = s.val() || {}; render(); });
+liveRef.on('value', s => {
+  liveState = s.val();
+  const on = liveState && liveState.active;
+  $('dot').classList.toggle('on', !!on);
+  $('stTxt').textContent = on ? 'ĐANG LIVE: ' + (liveState.title || liveState.url) : 'Không phát';
+  render();
+});
+db.ref('.info/connected').on('value', s => { if (!s.val()) $('stTxt').textContent = 'Mất kết nối Firebase...'; });
+</script>
+</body>
+</html>
