@@ -33,6 +33,29 @@ button:hover{filter:brightness(1.1)}
 .info small{color:var(--mut);word-break:break-all}
 .acts{display:flex;gap:6px;flex:none}
 .empty{color:var(--mut);text-align:center;padding:20px}
+.wbig{font-weight:700;font-size:15px}
+.wbig b{color:var(--pri);font-size:20px}
+.wl{display:flex;flex-wrap:wrap;gap:8px}
+.w{background:#eef3fb;border:1px solid #cfdcf0;border-radius:20px;padding:6px 12px;font-size:13px;font-weight:600}
+.w small{color:var(--mut);font-weight:400;margin-left:4px}
+.cam{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}
+.prev{position:relative;width:100%;aspect-ratio:16/9;background:#111;border-radius:10px;overflow:hidden}
+.prev video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.prev .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa3b2;font-size:14px}
+.badge{position:absolute;top:10px;left:10px;background:var(--red);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:4px;display:none}
+.cam label{font-size:13px;color:var(--mut);display:block;margin:0 0 4px}
+.cam select,.cam input{margin-bottom:10px}
+select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:inherit;background:#fff}
+.vc{font-size:14px;margin-top:6px}
+.cam button{width:100%;margin-bottom:8px}
+@media(max-width:700px){.cam{grid-template-columns:1fr}}
+.cam .ck{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--tx);margin:8px 0 0;cursor:pointer}
+.cam .ck input{width:auto;margin:2px 0 0}
+.tl{margin-top:10px;font-size:14px}
+.tl .none{color:var(--mut);font-size:13px}
+.tk{display:flex;justify-content:space-between;align-items:center;gap:6px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;padding:6px 8px;margin-top:6px;font-weight:600}
+.cam .tk button{width:auto;margin:0;padding:4px 10px;font-size:12px}
+.duck{display:none;margin-top:8px;font-size:12px;color:#b26a00;background:#fff4e0;border-radius:6px;padding:6px 8px}
 @media(max-width:600px){.item{flex-wrap:wrap}.item img{width:100%;height:auto;aspect-ratio:16/9}.acts{width:100%}.acts button{flex:1}}
 </style>
 </head>
@@ -43,7 +66,33 @@ button:hover{filter:brightness(1.1)}
 
   <div class="card status">
     <div class="pill"><span class="dot" id="dot"></span><span id="stTxt">Đang kết nối...</span></div>
+    <div class="wbig">👥 <b id="wCount">0</b> máy đang xem</div>
     <button class="b-gry" id="btnStop">⏹ Dừng Live</button>
+  </div>
+
+  <div class="card">
+    <h2>👥 Người đang xem (<span id="wCount2">0</span>)</h2>
+    <div class="wl" id="wList"><div class="empty">Chưa phát live</div></div>
+  </div>
+
+  <div class="card">
+    <h2>📷 Live Webcam (phát thẳng từ máy này)</h2>
+    <div class="cam">
+      <div class="prev"><video id="camPrev" autoplay playsinline muted></video><div class="ph" id="camPh">Chưa bật webcam</div><span class="badge" id="camBadge">● ĐANG PHÁT</span></div>
+      <div>
+        <label>Tiêu đề</label><input id="camTitle" placeholder="VD: Thông báo từ Ban Giám đốc">
+        <label>Camera</label><select id="camSel"><option value="">Mặc định</option></select>
+        <label>Micro</label><select id="micSel"><option value="">Mặc định</option></select>
+        <button id="btnCamOn">🎥 Bật webcam (xem thử)</button>
+        <button class="b-red" id="btnCamLive">🔴 PHÁT LIVE WEBCAM</button>
+        <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
+        <div class="vc">👥 Đang xem: <b id="camCount">0</b> máy</div>
+        <div class="tl" id="talkList"><span class="none">🎤 Chưa có nhân viên nào nói</span></div>
+        <div class="duck" id="duckNote">🔇 Micro của bạn đang tạm tắt để không vọng tiếng</div>
+        <label class="ck"><input type="checkbox" id="ckHear" checked> Nghe tiếng nhân viên</label>
+        <label class="ck"><input type="checkbox" id="ckDuck" checked> Tự tắt micro của tôi khi nhân viên nói (chống vọng)</label>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -100,9 +149,11 @@ $('btnAdd').onclick = async () => {
   alert(`Đã thêm ${ok} video` + (bad.length ? `\n${bad.length} link không hợp lệ (giữ lại trong ô nhập)` : ''));
 };
 
-$('btnStop').onclick = () => liveRef.update({ active: false });
+$('btnStop').onclick = () => { if (camSid) camStop(); else liveRef.update({ active: false }); };
 
 function goLive(key) {
+  if (camSid) camStop(true);
+  db.ref(DB_ROOT + '/watchers').remove();
   const v = videos[key];
   liveRef.set({ active: true, videoKey: key, url: v.url, title: v.title || '', startedAt: Date.now() });
 }
@@ -134,9 +185,184 @@ liveRef.on('value', s => {
   liveState = s.val();
   const on = liveState && liveState.active;
   $('dot').classList.toggle('on', !!on);
-  $('stTxt').textContent = on ? 'ĐANG LIVE: ' + (liveState.title || liveState.url) : 'Không phát';
+  watchSession();
+  $('stTxt').textContent = on ? (liveState.type === 'cam' ? 'ĐANG LIVE WEBCAM: ' + (liveState.title || '') : 'ĐANG LIVE: ' + (liveState.title || liveState.url)) : 'Không phát';
   render();
 });
+
+// ===== ĐẾM MÁY ĐANG XEM =====
+let watchers = {}, wRef = null, curW = null;
+function watchSession() {
+  const sid = liveState && liveState.active ? String(liveState.startedAt) : null;
+  if (sid === curW) return;
+  if (wRef) wRef.off();
+  wRef = null; watchers = {}; curW = sid;
+  if (sid) { wRef = db.ref(DB_ROOT + '/watchers/' + sid); wRef.on('value', s => { watchers = s.val() || {}; renderW(); }); }
+  renderW();
+}
+function renderW() {
+  const list = Object.values(watchers).sort((a, b) => (a.t || 0) - (b.t || 0));
+  $('wCount').textContent = $('wCount2').textContent = list.length;
+  if (!curW) { $('wList').innerHTML = '<div class="empty">Chưa phát live</div>'; return; }
+  if (!list.length) { $('wList').innerHTML = '<div class="empty">Chưa có máy nào đang xem</div>'; return; }
+  let n = 0;
+  $('wList').innerHTML = list.map(w => {
+    const nm = w.name ? esc(w.name) : 'Máy ' + (++n);
+    const tm = w.t ? new Date(w.t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `<span class="w">${w.device === 'mobile' ? '📱' : '💻'} ${nm}<small>từ ${tm}</small></span>`;
+  }).join('');
+}
+
+// ===== LIVE WEBCAM (WebRTC, tín hiệu qua Firebase) =====
+const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+let camStream = null, camSid = null, viewersRef = null, peers = {};
+
+async function listDevices() {
+  try {
+    const ds = await navigator.mediaDevices.enumerateDevices();
+    const fill = (sel, kind) => {
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">Mặc định</option>' + ds.filter(d => d.kind === kind)
+        .map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || kind + ' ' + (i + 1))}</option>`).join('');
+      sel.value = cur;
+    };
+    fill($('camSel'), 'videoinput'); fill($('micSel'), 'audioinput');
+  } catch (e) {}
+}
+
+async function camOn() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { alert('Trình duyệt không hỗ trợ webcam. Hãy dùng Chrome/Edge.'); return false; }
+  try {
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    const cv = $('camSel').value, mv = $('micSel').value;
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, ...(cv ? { deviceId: { exact: cv } } : {}) },
+      audio: { echoCancellation: true, noiseSuppression: true, ...(mv ? { deviceId: { exact: mv } } : {}) }
+    });
+    $('camPrev').srcObject = camStream; $('camPh').style.display = 'none';
+    renderTalk();
+    listDevices();
+    // đổi camera/micro khi đang phát
+    Object.values(peers).forEach(p => p.pc.getSenders().forEach(sd => {
+      const t = camStream.getTracks().find(x => sd.track && x.kind === sd.track.kind);
+      if (t) sd.replaceTrack(t);
+    }));
+    return true;
+  } catch (e) {
+    alert('Không mở được webcam/micro: ' + e.message + '\nHãy cho phép trình duyệt dùng camera và micro.');
+    return false;
+  }
+}
+
+async function camLive() {
+  if (!camStream && !(await camOn())) return;
+  if (camSid) camStop(true);
+  camSid = db.ref().push().key;
+  db.ref(DB_ROOT + '/watchers').remove();
+  const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
+  await liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now() });
+  liveRef.onDisconnect().update({ active: false });   // đóng trang quản trị thì tự dừng
+  camRef.onDisconnect().remove();
+  viewersRef = camRef.child('viewers');
+  viewersRef.on('child_added', s => addPeer(s.key));
+  viewersRef.on('child_removed', s => dropPeer(s.key));
+  $('btnCamLive').style.display = 'none'; $('btnCamStop').style.display = ''; $('camBadge').style.display = 'block';
+}
+
+async function addPeer(vid) {
+  if (!camStream || peers[vid]) return;
+  const ref = viewersRef.child(vid);
+  const pc = new RTCPeerConnection({ iceServers: ICE });
+  const pending = [];
+  peers[vid] = { pc, ref }; camCount();
+  camStream.getTracks().forEach(t => pc.addTrack(t, camStream));
+  pc.onicecandidate = e => { if (e.candidate && peers[vid]) ref.child('candB').push(e.candidate.toJSON()); };
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') dropPeer(vid); };
+  pc.ontrack = e => {
+    const p = peers[vid];
+    if (!p || e.track.kind !== 'audio' || p.audio) return;
+    const a = document.createElement('audio');
+    a.autoplay = true; a.srcObject = new MediaStream([e.track]);
+    a.muted = !$('ckHear').checked || !!p.mute;
+    document.body.appendChild(a); p.audio = a;
+    a.play().catch(() => {});
+  };
+  ref.child('talk').on('value', s => {
+    const p = peers[vid]; if (!p) return;
+    const t = s.val();
+    p.talk = t && t.on ? (t.name || 'Nhân viên') : null;
+    renderTalk();
+  });
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (!peers[vid]) return;
+    await ref.child('offer').set({ type: offer.type, sdp: offer.sdp });
+  } catch (e) { console.warn(e); dropPeer(vid); return; }
+  ref.child('answer').on('value', async s => {
+    const a = s.val();
+    if (!a || pc.currentRemoteDescription) return;
+    try { await pc.setRemoteDescription(a); pending.splice(0).forEach(c => pc.addIceCandidate(c).catch(() => {})); } catch (e) { console.warn(e); }
+  });
+  ref.child('candV').on('child_added', s => {
+    const c = s.val();
+    if (pc.remoteDescription) pc.addIceCandidate(c).catch(() => {}); else pending.push(c);
+  });
+}
+
+function dropPeer(vid) {
+  const p = peers[vid]; if (!p) return;
+  p.ref.child('answer').off(); p.ref.child('candV').off(); p.ref.child('talk').off();
+  if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
+  try { p.pc.close(); } catch (e) {}
+  delete peers[vid]; camCount(); renderTalk();
+}
+
+// Danh sách người đang nói + tự tắt micro quản trị khi nhân viên nói (chống vọng)
+function renderTalk() {
+  const talking = Object.entries(peers).filter(([, p]) => p.talk);
+  $('talkList').innerHTML = talking.length
+    ? talking.map(([k, p]) => `<div class="tk"><span>🎤 ${esc(p.talk)} đang nói</span>
+        <button class="${p.mute ? 'b-grn' : 'b-gry'}" onclick="togglePeerMute('${k}')">${p.mute ? '🔈 Nghe' : '🔇 Tắt'}</button></div>`).join('')
+    : '<span class="none">🎤 Chưa có nhân viên nào nói</span>';
+  const duck = $('ckDuck').checked && talking.some(([, p]) => !p.mute) && $('ckHear').checked;
+  if (camStream) camStream.getAudioTracks().forEach(t => { t.enabled = !duck; });
+  $('duckNote').style.display = duck && camSid ? 'block' : 'none';
+}
+function togglePeerMute(k) {
+  const p = peers[k]; if (!p) return;
+  p.mute = !p.mute;
+  if (p.audio) p.audio.muted = p.mute || !$('ckHear').checked;
+  renderTalk();
+}
+$('ckHear').onchange = () => { Object.values(peers).forEach(p => { if (p.audio) p.audio.muted = p.mute || !$('ckHear').checked; }); renderTalk(); };
+$('ckDuck').onchange = renderTalk;
+function camCount() { $('camCount').textContent = Object.keys(peers).length; }
+
+function camStop(keepCamera) {
+  if (camSid) {
+    if (viewersRef) { viewersRef.off(); viewersRef = null; }
+    Object.keys(peers).forEach(dropPeer);
+    liveRef.onDisconnect().cancel();
+    const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
+    camRef.onDisconnect().cancel(); camRef.remove();
+    if (liveState && liveState.type === 'cam' && liveState.camSession === camSid) liveRef.update({ active: false });
+    camSid = null;
+  }
+  $('btnCamLive').style.display = ''; $('btnCamStop').style.display = 'none'; $('camBadge').style.display = 'none';
+  if (!keepCamera && camStream) {
+    camStream.getTracks().forEach(t => t.stop()); camStream = null;
+    $('camPrev').srcObject = null; $('camPh').style.display = 'flex';
+  }
+}
+
+$('btnCamOn').onclick = camOn;
+$('btnCamLive').onclick = camLive;
+$('btnCamStop').onclick = () => camStop(false);
+$('camSel').onchange = $('micSel').onchange = () => { if (camStream) camOn(); };
+window.addEventListener('beforeunload', () => { if (camSid) camStop(); });
+listDevices();
+
 db.ref('.info/connected').on('value', s => { if (!s.val()) $('stTxt').textContent = 'Mất kết nối Firebase...'; });
 </script>
 </body>
