@@ -257,17 +257,10 @@ function renderW() {
 
 // ===== LIVE WEBCAM (WebRTC, tín hiệu qua Firebase) =====
 // TURN: điền thông tin máy chủ TURN vào đây (giống trong script nhúng)
-// TURN miễn phí giống IDECO Meet (PeerJS). Metered (500MB) chỉ bật khi cần: đổi USE_METERED = true
-const USE_METERED = true;   // máy phát có sẵn đường dự phòng; chỉ dùng khi đường thường bị chặn
-const TURN_USER = 'f21b75bec792712926343d4d', TURN_PASS = 'NbQ4vmPtFm2v9RVe';
+// Chỉ dùng TURN MIỄN PHÍ của PeerJS (giống IDECO Meet). Đã gỡ hẳn Metered (dịch vụ tính phí).
 const TURN = [
-    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
-  ].concat(USE_METERED ? [
-    { urls: 'turn:global.relay.metered.ca:80', username: TURN_USER, credential: TURN_PASS },
-    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: TURN_USER, credential: TURN_PASS },
-    { urls: 'turn:global.relay.metered.ca:443', username: TURN_USER, credential: TURN_PASS },
-    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: TURN_USER, credential: TURN_PASS }
-  ] : []);
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+];
 const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }].concat(TURN);
 let camStream = null, camSid = null, viewersRef = null, peers = {}, hbTimer = null;
 
