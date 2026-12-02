@@ -96,6 +96,13 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
           <option value="mid" selected>Chuẩn – 720p mượt (khuyên dùng)</option>
           <option value="high">Nét cao – 1080p (mạng mạnh, ít máy xem)</option>
         </select>
+        <label>Mạng tải lên (upload) của máy phát</label><select id="upSel">
+          <option value="3000">Yếu – khoảng 3 Mbps (4G, Wi-Fi xa)</option>
+          <option value="8000" selected>Trung bình – khoảng 8 Mbps</option>
+          <option value="20000">Mạnh – khoảng 20 Mbps (cáp quang, dây LAN)</option>
+          <option value="50000">Rất mạnh – 50 Mbps trở lên</option>
+        </select>
+        <div class="vc" id="bwInfo" style="font-size:12px;color:var(--mut)"></div>
         <button id="btnCamOn">🎥 Bật webcam (xem thử)</button>
         <button class="b-red" id="btnCamLive">🔴 PHÁT LIVE WEBCAM</button>
         <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
@@ -391,13 +398,13 @@ function sdpTune(sdp) {
 // Bộ mã hóa: giữ khung hình đều (30fps), bitrate theo mức chất lượng
 function tuneSender(pc) {
   if (!pc) return;
-  const q = Q();
+  const q = Q(), kbps = perViewerKbps();
   pc.getSenders().forEach(sd => {
     if (!sd.track || sd.track.kind !== 'video') return;
     try {
       const p = sd.getParameters();
       if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-      p.encodings[0].maxBitrate = q.kbps * 1000;
+      p.encodings[0].maxBitrate = kbps * 1000;
       p.encodings[0].maxFramerate = 30;
       p.encodings[0].scaleResolutionDownBy = 1;
       p.degradationPreference = q.keep;
@@ -406,10 +413,25 @@ function tuneSender(pc) {
     } catch (e) {}
   });
 }
+// Chia đều băng thông tải lên cho các máy xem (giữ 80% để dành cho tiếng & dự phòng)
+function perViewerKbps() {
+  const n = Math.max(1, Object.keys(peers).length);
+  const budget = (+($('upSel') && $('upSel').value) || 8000) * 0.8;
+  return Math.max(250, Math.min(Q().kbps, Math.floor(budget / n)));
+}
+function rebalance() {
+  Object.values(peers).forEach(p => tuneSender(p.pc));
+  const n = Object.keys(peers).length, k = perViewerKbps();
+  $('bwInfo').innerHTML = n ? '📶 Mỗi máy xem: <b>' + (k / 1000).toFixed(1) + ' Mbps</b> × ' + n + ' máy' +
+    (k < 700 ? ' <span style="color:#b26a00">– nhiều máy xem, hình sẽ giảm nét để không bị rớt</span>' : '') : '';
+}
+$('upSel').onchange = rebalance;
 $('qSel').onchange = () => { if (camStream) camOn(); else Object.values(peers).forEach(p => tuneSender(p.pc)); };
 
+const cool = {};
 function addPeer(vid, info) {
   if (!camStream || peers[vid] || !info || !info.peer) return;
+  if (cool[vid] && Date.now() - cool[vid] < 4000) return;          // vừa rớt → chờ chút rồi gọi lại (vòng kiểm tra 5s)
   if (!adminPeer || !adminPeer.open || adminPeer.disconnected) { healPeer(); return; }   // mất kết nối → nối lại rồi quét lại
   const ref = viewersRef.child(vid);
   console.log('[Live] có máy xin xem:', vid);
@@ -428,7 +450,7 @@ function addPeer(vid, info) {
     document.body.appendChild(a); p.audio = a;
     a.play().catch(() => {});
   });
-  call.on('close', () => dropPeer(vid));
+  call.on('close', () => { dropPeer(vid); cool[vid] = Date.now(); });
   call.on('error', e => console.warn('[Live] call', e));
   ref.child('talk').on('value', s => {
     const p = peers[vid]; if (!p) return;
@@ -466,7 +488,7 @@ function togglePeerMute(k) {
 }
 $('ckHear').onchange = () => { Object.values(peers).forEach(p => { if (p.audio) p.audio.muted = p.mute || !$('ckHear').checked; }); renderTalk(); };
 $('ckDuck').onchange = renderTalk;
-function camCount() { $('camCount').textContent = Object.keys(peers).length; }
+function camCount() { $('camCount').textContent = Object.keys(peers).length; setTimeout(rebalance, 0); }
 
 function camStop(keepCamera) {
   clearInterval(hbTimer);
