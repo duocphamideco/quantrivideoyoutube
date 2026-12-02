@@ -217,7 +217,7 @@ function renderW() {
 // ===== LIVE WEBCAM (WebRTC, tín hiệu qua Firebase) =====
 // TURN: điền thông tin máy chủ TURN vào đây (giống trong script nhúng)
 // TURN miễn phí giống IDECO Meet (PeerJS). Metered (500MB) chỉ bật khi cần: đổi USE_METERED = true
-const USE_METERED = false;
+const USE_METERED = true;   // máy phát có sẵn đường dự phòng; chỉ dùng khi đường thường bị chặn
 const TURN_USER = 'f21b75bec792712926343d4d', TURN_PASS = 'NbQ4vmPtFm2v9RVe';
 const TURN = [
     { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
