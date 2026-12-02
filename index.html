@@ -87,6 +87,7 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
         <button class="b-red" id="btnCamLive">🔴 PHÁT LIVE WEBCAM</button>
         <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
         <div class="vc">👥 Đang xem: <b id="camCount">0</b> máy</div>
+        <div class="vc" id="peerSt" style="font-size:13px;color:var(--mut)"></div>
         <div class="tl" id="talkList"><span class="none">🎤 Chưa có nhân viên nào nói</span></div>
         <div class="duck" id="duckNote">🔇 Micro của bạn đang tạm tắt để không vọng tiếng</div>
         <label class="ck"><input type="checkbox" id="ckHear" checked> Nghe tiếng nhân viên</label>
@@ -269,16 +270,13 @@ async function camOn() {
 async function camLive() {
   if (!camStream && !(await camOn())) return;
   if (camSid) camStop(true);
-  if (!adminPeer || adminPeer.destroyed) {
-    $('btnCamLive').disabled = true; $('btnCamLive').textContent = '⏳ Đang kết nối...';
-    try { adminPeer = await startAdminPeer(); }
-    catch (e) { alert('Không kết nối được máy chủ PeerJS: ' + (e.type || e.message || e)); return; }
-    finally { $('btnCamLive').disabled = false; $('btnCamLive').textContent = '🔴 PHÁT LIVE WEBCAM'; }
-  }
   camSid = db.ref().push().key;
+  const mySid = camSid;
   db.ref(DB_ROOT + '/watchers').remove();
   const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
-  await liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now() });
+  // 1) Bật tivi ngay
+  liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now() })
+    .catch(e => alert('Không ghi được lên Firebase: ' + e.message));
   liveRef.onDisconnect().update({ active: false });   // đóng trang quản trị thì tự dừng
   clearInterval(hbTimer);
   hbTimer = setInterval(() => { if (camSid) liveRef.child('hb').set(Date.now()); }, 5000);
@@ -288,6 +286,17 @@ async function camLive() {
   viewersRef.on('child_changed', s => addPeer(s.key, s.val()));
   viewersRef.on('child_removed', s => dropPeer(s.key));
   $('btnCamLive').style.display = 'none'; $('btnCamStop').style.display = ''; $('camBadge').style.display = 'block';
+  // 2) Kết nối PeerJS song song, xong thì gọi tới các máy đang chờ
+  if (!adminPeer || adminPeer.destroyed || adminPeer.disconnected) {
+    $('peerSt').textContent = '⏳ Đang kết nối máy chủ truyền hình...';
+    const slow = setTimeout(() => { if (!adminPeer || !adminPeer.open) $('peerSt').textContent = '⚠️ Máy chủ truyền hình (PeerJS) chưa phản hồi – kiểm tra mạng'; }, 12000);
+    try { adminPeer = await startAdminPeer(); }
+    catch (e) { clearTimeout(slow); $('peerSt').textContent = '⚠️ Không kết nối được PeerJS: ' + (e.type || e.message || e); return; }
+    clearTimeout(slow);
+  }
+  $('peerSt').textContent = '✅ Đã sẵn sàng truyền hình';
+  if (camSid !== mySid || !viewersRef) return;
+  viewersRef.once('value', s => s.forEach(c => { addPeer(c.key, c.val()); }));
 }
 
 // ===== Gọi tới từng máy xem bằng PeerJS (giống IDECO Meet) =====
