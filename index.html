@@ -41,6 +41,7 @@ button:hover{filter:brightness(1.1)}
 .force{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:10px 12px;background:#fff4e0;border:1px solid #ffd08a;border-radius:8px;font-size:14px;cursor:pointer}
 .force input{width:auto;margin:3px 0 0}
 .w.done{background:#e8f5e9;border-color:#a5d6a7}
+.w.left{background:#fdecea;border-color:#f5b7b1}
 .lockb{display:inline-block;margin-left:6px;font-size:11px;background:#fff4e0;color:#b26a00;border-radius:4px;padding:1px 6px;font-weight:700}
 .cam{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}
 .prev{position:relative;width:100%;aspect-ratio:16/9;background:#111;border-radius:10px;overflow:hidden}
@@ -77,6 +78,10 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
   <div class="card">
     <h2>👥 Người đang xem (<span id="wCount2">0</span>)</h2>
     <div class="wl" id="wList"><div class="empty">Chưa phát live</div></div>
+    <div id="attBox" style="display:none;margin-top:14px">
+      <h2>⏱️ Thời gian xem (<span id="aCount">0</span> máy)</h2>
+      <div class="wl" id="aList"></div>
+    </div>
     <div id="doneBox" style="display:none;margin-top:14px">
       <h2>✅ Đã xem hết (<span id="dCount">0</span>)</h2>
       <div class="wl" id="dList"></div>
@@ -104,6 +109,7 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
         </select>
         <div class="vc" id="bwInfo" style="font-size:12px;color:var(--mut)"></div>
         <button id="btnCamOn">🎥 Bật webcam (xem thử)</button>
+        <label class="ck" style="background:#fff4e0;border:1px solid #ffd08a;border-radius:8px;padding:8px 10px;margin:4px 0 10px"><input type="checkbox" id="ckCamForce"> 🔒 <b>Bắt buộc xem đến hết buổi live</b> (ẩn nút tắt; vẫn được thu nhỏ để làm việc)</label>
         <button class="b-red" id="btnCamLive">🔴 PHÁT LIVE WEBCAM</button>
         <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
         <div class="vc">👥 Đang xem: <b id="camCount">0</b> máy</div>
@@ -178,6 +184,7 @@ $('btnStop').onclick = () => { if (camSid) camStop(); else liveRef.update({ acti
 function goLive(key) {
   if (camSid) camStop(true);
   db.ref(DB_ROOT + '/watchers').remove();
+  db.ref(DB_ROOT + '/attend').remove();
   const v = videos[key];
   liveRef.set({ active: true, videoKey: key, url: v.url, title: v.title || '', force: $('ckForce').checked, startedAt: Date.now() });
 }
@@ -211,24 +218,43 @@ liveRef.on('value', s => {
   const on = liveState && liveState.active;
   $('dot').classList.toggle('on', !!on);
   watchSession();
-  $('stTxt').textContent = on ? (liveState.type === 'cam' ? 'ĐANG LIVE WEBCAM: ' + (liveState.title || '') : 'ĐANG LIVE: ' + (liveState.title || liveState.url) + (liveState.force ? ' 🔒 bắt buộc xem hết' : '')) : 'Không phát';
+  $('stTxt').textContent = on ? (liveState.type === 'cam' ? 'ĐANG LIVE WEBCAM: ' + (liveState.title || '') + (liveState.force ? ' 🔒 bắt buộc xem đến hết' : '') : 'ĐANG LIVE: ' + (liveState.title || liveState.url) + (liveState.force ? ' 🔒 bắt buộc xem hết' : '')) : 'Không phát';
   render();
 });
 
 // ===== ĐẾM MÁY ĐANG XEM =====
 let watchers = {}, wRef = null, curW = null;
-let doneRef = null, doneList = {};
+let doneRef = null, doneList = {}, attRefA = null, attList = {}, attTimer = null;
+function renderA() {
+  const show = !!curW || Object.keys(attList).length > 0;
+  $('attBox').style.display = show ? '' : 'none';
+  $('attBox').querySelector('h2').firstChild.textContent = curW ? '⏱️ Thời gian xem (' : '⏱️ Thời gian xem – buổi vừa kết thúc (';
+  if (!show) return;
+  const list = Object.values(attList).sort((a, b) => (b.total || 0) - (a.total || 0));
+  $('aCount').textContent = list.length;
+  const mins = s => { s = Math.round(s || 0); return s < 60 ? s + ' giây' : Math.floor(s / 60) + ' phút' + (s % 60 >= 30 ? ' rưỡi' : ''); };
+  const hm = t => t ? new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+  let n = 0;
+  $('aList').innerHTML = list.length ? list.map(a => {
+    const on = !!curW && a.on && Date.now() - (a.last || 0) < 90000;
+    return `<span class="w ${on ? '' : 'left'}">${a.device === 'mobile' ? '📱' : '💻'} ${a.name ? esc(a.name) : 'Máy ' + (++n)}` +
+      ` · <b>${mins(a.total)}</b><small>${on ? '🟢 đang xem' : '🔴 đã rời lúc ' + hm(a.last)}</small></span>`;
+  }).join('') : '<div class="empty">Chưa có ai xem</div>';
+}
 function watchSession() {
   const sid = liveState && liveState.active ? String(liveState.startedAt) : null;
   if (sid === curW) return;
   if (wRef) wRef.off();
   if (doneRef) doneRef.off();
+  if (sid && attRefA) { attRefA.off(); attRefA = null; attList = {}; }      // buổi mới → bảng mới; dừng live → giữ bảng buổi vừa xong
   wRef = null; doneRef = null; watchers = {}; doneList = {}; curW = sid;
+  clearInterval(attTimer); attTimer = sid ? setInterval(renderA, 15000) : null;
   if (sid) {
     wRef = db.ref(DB_ROOT + '/watchers/' + sid); wRef.on('value', s => { watchers = s.val() || {}; renderW(); });
+    attRefA = db.ref(DB_ROOT + '/attend/' + sid); attRefA.on('value', s => { attList = s.val() || {}; renderA(); });
     if (liveState.force) { db.ref(DB_ROOT + '/done').remove(); doneRef = db.ref(DB_ROOT + '/done/' + sid); doneRef.on('value', s => { doneList = s.val() || {}; renderD(); }); }
   }
-  renderW(); renderD();
+  renderW(); renderD(); renderA();
 }
 function renderD() {
   const show = !!(curW && liveState && liveState.force);
@@ -315,7 +341,8 @@ async function camLive() {
   db.ref(DB_ROOT + '/watchers').remove();
   const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
   // 1) Bật tivi ngay
-  liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now(), hb: Date.now() })
+  db.ref(DB_ROOT + '/attend').remove();
+  liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), force: $('ckCamForce').checked, startedAt: Date.now(), hb: Date.now() })
     .catch(e => alert('Không ghi được lên Firebase: ' + e.message));
   liveRef.onDisconnect().update({ active: false });   // đóng trang quản trị thì tự dừng
   clearInterval(hbTimer);
