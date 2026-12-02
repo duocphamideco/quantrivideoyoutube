@@ -42,6 +42,12 @@ button:hover{filter:brightness(1.1)}
 .force input{width:auto;margin:3px 0 0}
 .w.done{background:#e8f5e9;border-color:#a5d6a7}
 .w.left{background:#fdecea;border-color:#f5b7b1}
+.w.st-ok{background:#e8f5e9;border-color:#a5d6a7}
+.w.st-wait{background:#fff8e1;border-color:#ffe082}
+.w.st-bad{background:#fdecea;border-color:#f5b7b1}
+.w em{font-style:normal;font-weight:600;font-size:12px}
+.w em.fb{color:#c62828} .w em.fw{color:#b26a00}
+.legend{font-size:12px;color:var(--mut);margin-top:8px}
 .lockb{display:inline-block;margin-left:6px;font-size:11px;background:#fff4e0;color:#b26a00;border-radius:4px;padding:1px 6px;font-weight:700}
 .cam{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}
 .prev{position:relative;width:100%;aspect-ratio:16/9;background:#111;border-radius:10px;overflow:hidden}
@@ -78,6 +84,7 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
   <div class="card">
     <h2>👥 Người đang xem (<span id="wCount2">0</span>)</h2>
     <div class="wl" id="wList"><div class="empty">Chưa phát live</div></div>
+    <div class="legend">🟩 đang xem đầy đủ · 🟨 thu nhỏ / chưa bật tiếng / đang kết nối · 🟥 không có hình hoặc không nhìn (đang ở tab/ứng dụng khác). Ai tắt tivi sẽ tự biến khỏi danh sách.</div>
     <div id="attBox" style="display:none;margin-top:14px">
       <h2>⏱️ Thời gian xem (<span id="aCount">0</span> máy)</h2>
       <div class="wl" id="aList"></div>
@@ -277,7 +284,15 @@ function renderW() {
   $('wList').innerHTML = list.map(w => {
     const nm = w.name ? esc(w.name) : 'Máy ' + (++n);
     const tm = w.t ? new Date(w.t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
-    return `<span class="w">${w.device === 'mobile' ? '📱' : '💻'} ${nm}<small>từ ${tm}</small></span>`;
+    const ST = { video: ['▶️', 'Đang có hình', 'ok'], connecting: ['⏳', 'Đang kết nối', 'wait'], weak: ['📶', 'Mạng chập chờn', 'wait'],
+                 novideo: ['⚠️', 'KHÔNG có hình', 'bad'], paused: ['⏸️', 'Tạm dừng', 'wait'], ended: ['✅', 'Đã xem xong', 'ok'] };
+    const st = ST[w.st] || ST.connecting;
+    const flags = [];
+    if (w.hidden) flags.push('<em class="fb">👁️ không nhìn (tab khác/thu nhỏ trình duyệt)</em>');
+    else if (w.mini) flags.push('<em class="fw">🗕 thu nhỏ góc</em>');
+    if (!w.snd) flags.push('<em class="fw">🔇 chưa bật tiếng</em>');
+    const lvl = st[2] === 'bad' || w.hidden ? 'bad' : (st[2] === 'wait' || w.mini || !w.snd ? 'wait' : 'ok');
+    return `<span class="w st-${lvl}">${w.device === 'mobile' ? '📱' : '💻'} ${nm} · ${st[0]} ${st[1]}${flags.length ? ' · ' + flags.join(' ') : ''}<small>từ ${tm}</small></span>`;
   }).join('');
 }
 
