@@ -101,6 +101,8 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
         <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
         <div class="vc">👥 Đang xem: <b id="camCount">0</b> máy</div>
         <div class="vc" id="peerSt" style="font-size:13px;color:var(--mut)"></div>
+        <div class="vc" id="camInfo" style="font-size:12px;color:var(--mut)"></div>
+        <div class="vc" id="sendInfo" style="font-size:12px;color:var(--mut)"></div>
         <div class="tl" id="talkList"><span class="none">🎤 Chưa có nhân viên nào nói</span></div>
         <div class="duck" id="duckNote">🔇 Micro của bạn đang tạm tắt để không vọng tiếng</div>
         <label class="ck"><input type="checkbox" id="ckHear" checked> Nghe tiếng nhân viên</label>
@@ -284,10 +286,13 @@ async function camOn() {
       video: { width: { ideal: Q().w }, height: { ideal: Q().h }, frameRate: { ideal: 30, max: 30 }, ...(cv ? { deviceId: { exact: cv } } : {}) },
       audio: { echoCancellation: true, noiseSuppression: true, ...(mv ? { deviceId: { exact: mv } } : {}) }
     });
-    camStream.getVideoTracks().forEach(t => { try { t.contentHint = 'motion'; } catch (e) {} });   // ưu tiên chuyển động mượt
+    camStream.getVideoTracks().forEach(t => { try { t.contentHint = 'detail'; } catch (e) {} });   // ưu tiên độ nét
     $('camPrev').srcObject = camStream; $('camPh').style.display = 'none';
     Object.values(peers).forEach(p => tuneSender(p.pc));
     warmPeer();
+    const st = camStream.getVideoTracks()[0] && camStream.getVideoTracks()[0].getSettings();
+    if (st) $('camInfo').innerHTML = '📷 Webcam quay: <b>' + st.width + '×' + st.height + '</b> · ' + Math.round(st.frameRate || 0) + 'fps' +
+      (st.width < Q().w ? ' <span style="color:#b26a00">(webcam không hỗ trợ ' + Q().h + 'p – hình sẽ kém nét)</span>' : '');
     renderTalk();
     listDevices();
     // đổi camera/micro khi đang phát
@@ -359,18 +364,18 @@ function startAdminPeer() {
 
 // ===== CHẤT LƯỢNG HÌNH =====
 const QUALITY = {
-  low:  { w: 854,  h: 480,  kbps: 700 },
-  mid:  { w: 1280, h: 720,  kbps: 1800 },
-  high: { w: 1920, h: 1080, kbps: 3500 }
+  low:  { w: 854,  h: 480,  kbps: 1000, min: 400,  keep: 'maintain-framerate' },
+  mid:  { w: 1280, h: 720,  kbps: 2800, min: 900,  keep: 'maintain-resolution' },
+  high: { w: 1920, h: 1080, kbps: 5000, min: 1500, keep: 'maintain-resolution' }
 };
 function Q() { return QUALITY[$('qSel') ? $('qSel').value : 'mid'] || QUALITY.mid; }
 // SDP: bắt đầu ngay ở bitrate tốt (không mờ mấy giây đầu), tiếng chống rè – giống IDECO Meet
 function sdpTune(sdp) {
   try {
-    const q = Q(), start = Math.round(q.kbps * 0.7), vids = [];
+    const q = Q(), start = Math.round(q.kbps * 0.8), vids = [];
     sdp.replace(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi, (m, pt) => { vids.push(pt); return m; });
     vids.forEach(pt => {
-      const add = 'x-google-start-bitrate=' + start + ';x-google-min-bitrate=300;x-google-max-bitrate=' + q.kbps;
+      const add = 'x-google-start-bitrate=' + start + ';x-google-min-bitrate=' + q.min + ';x-google-max-bitrate=' + q.kbps;
       const re = new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)');
       if (re.test(sdp)) sdp = sdp.replace(re, (line, prm) => /x-google-start-bitrate/.test(prm) ? line : 'a=fmtp:' + pt + ' ' + prm + ';' + add);
       else sdp = sdp.replace(new RegExp('(a=rtpmap:' + pt + ' [^\\r\\n]*\\r\\n)'), '$1a=fmtp:' + pt + ' ' + add + '\r\n');
@@ -380,6 +385,14 @@ function sdpTune(sdp) {
       const re = new RegExp('a=fmtp:' + opus + ' ([^\\r\\n]*)');
       if (re.test(sdp)) sdp = sdp.replace(re, (l, prm) => 'a=fmtp:' + opus + ' ' + prm.replace(/;?useinbandfec=\d/, '') + ';useinbandfec=1;usedtx=0');
     }
+  } catch (e) {}
+  // Ưu tiên codec VP9 (nét hơn VP8 ~30–40% cùng dung lượng), rồi H264, VP8
+  try {
+    const order = [];
+    const pick = re => { const m = sdp.match(re); if (m && order.indexOf(m[1]) < 0) order.push(m[1]); };
+    pick(/a=rtpmap:(\d+) VP9\/90000/i); pick(/a=rtpmap:(\d+) H264\/90000/i); pick(/a=rtpmap:(\d+) VP8\/90000/i);
+    if (order.length) sdp = sdp.replace(/(m=video \d+ [A-Z\/]+ )([\d ]+)/, (_, h, pts) =>
+      h + order.concat(pts.trim().split(' ').filter(x => order.indexOf(x) < 0)).join(' '));
   } catch (e) {}
   return sdp;
 }
@@ -395,7 +408,8 @@ function tuneSender(pc) {
       p.encodings[0].maxBitrate = q.kbps * 1000;
       p.encodings[0].maxFramerate = 30;
       p.encodings[0].scaleResolutionDownBy = 1;
-      p.degradationPreference = 'maintain-framerate';
+      p.degradationPreference = q.keep;
+      p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high';
       sd.setParameters(p).catch(() => {});
     } catch (e) {}
   });
@@ -479,6 +493,29 @@ function camStop(keepCamera) {
     $('camPrev').srcObject = null; $('camPh').style.display = 'flex';
   }
 }
+
+// 📊 Đo thông số thật đang gửi (máy xem đầu tiên)
+const LIMIT = { none: 'không', bandwidth: 'MẠNG CHẬM', cpu: 'MÁY YẾU (CPU)', other: 'khác' };
+let lastBytes = 0, lastT = 0;
+setInterval(async () => {
+  const p = Object.values(peers)[0];
+  if (!camSid || !p || !p.pc) { $('sendInfo').textContent = ''; lastBytes = 0; return; }
+  try {
+    const r = await p.pc.getStats(); let o = null, codec = '', relay = false;
+    r.forEach(x => {
+      if (x.type === 'outbound-rtp' && (x.kind || x.mediaType) === 'video') o = x;
+      if (x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded') { const lc = r.get(x.localCandidateId), rc = r.get(x.remoteCandidateId); relay = (lc && lc.candidateType === 'relay') || (rc && rc.candidateType === 'relay'); }
+    });
+    if (!o) return;
+    const c = o.codecId && r.get(o.codecId); codec = c ? (c.mimeType || '').replace('video/', '') : '';
+    const now = Date.now(), kbps = lastT ? Math.round((o.bytesSent - lastBytes) * 8 / (now - lastT)) : 0;
+    lastBytes = o.bytesSent; lastT = now;
+    const lim = o.qualityLimitationReason || 'none';
+    $('sendInfo').innerHTML = '📊 Đang gửi: <b>' + (o.frameWidth || '?') + '×' + (o.frameHeight || '?') + '</b> · ' + Math.round(o.framesPerSecond || 0) + 'fps · ' +
+      (kbps / 1000).toFixed(1) + ' Mbps · ' + codec + (relay ? ' · qua đường dự phòng' : '') +
+      ' · giới hạn: ' + (lim === 'none' ? 'không' : '<b style="color:#c62828">' + (LIMIT[lim] || lim) + '</b>');
+  } catch (e) {}
+}, 2000);
 
 $('btnCamOn').onclick = camOn;
 $('btnCamLive').onclick = camLive;
