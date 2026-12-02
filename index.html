@@ -83,6 +83,11 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
         <label>Tiêu đề</label><input id="camTitle" placeholder="VD: Thông báo từ Ban Giám đốc">
         <label>Camera</label><select id="camSel"><option value="">Mặc định</option></select>
         <label>Micro</label><select id="micSel"><option value="">Mặc định</option></select>
+        <label>Chất lượng hình</label><select id="qSel">
+          <option value="low">Tiết kiệm – 480p (mạng yếu / 4G)</option>
+          <option value="mid" selected>Chuẩn – 720p mượt (khuyên dùng)</option>
+          <option value="high">Nét cao – 1080p (mạng mạnh, ít máy xem)</option>
+        </select>
         <button id="btnCamOn">🎥 Bật webcam (xem thử)</button>
         <button class="b-red" id="btnCamLive">🔴 PHÁT LIVE WEBCAM</button>
         <button class="b-gry" id="btnCamStop" style="display:none">⏹ Dừng phát webcam</button>
@@ -249,10 +254,12 @@ async function camOn() {
     if (camStream) camStream.getTracks().forEach(t => t.stop());
     const cv = $('camSel').value, mv = $('micSel').value;
     camStream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, ...(cv ? { deviceId: { exact: cv } } : {}) },
+      video: { width: { ideal: Q().w }, height: { ideal: Q().h }, frameRate: { ideal: 30, max: 30 }, ...(cv ? { deviceId: { exact: cv } } : {}) },
       audio: { echoCancellation: true, noiseSuppression: true, ...(mv ? { deviceId: { exact: mv } } : {}) }
     });
+    camStream.getVideoTracks().forEach(t => { try { t.contentHint = 'motion'; } catch (e) {} });   // ưu tiên chuyển động mượt
     $('camPrev').srcObject = camStream; $('camPh').style.display = 'none';
+    Object.values(peers).forEach(p => tuneSender(p.pc));
     renderTalk();
     listDevices();
     // đổi camera/micro khi đang phát
@@ -316,15 +323,61 @@ function startAdminPeer() {
   }));
 }
 
+// ===== CHẤT LƯỢNG HÌNH =====
+const QUALITY = {
+  low:  { w: 854,  h: 480,  kbps: 700 },
+  mid:  { w: 1280, h: 720,  kbps: 1800 },
+  high: { w: 1920, h: 1080, kbps: 3500 }
+};
+function Q() { return QUALITY[$('qSel') ? $('qSel').value : 'mid'] || QUALITY.mid; }
+// SDP: bắt đầu ngay ở bitrate tốt (không mờ mấy giây đầu), tiếng chống rè – giống IDECO Meet
+function sdpTune(sdp) {
+  try {
+    const q = Q(), start = Math.round(q.kbps * 0.7), vids = [];
+    sdp.replace(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi, (m, pt) => { vids.push(pt); return m; });
+    vids.forEach(pt => {
+      const add = 'x-google-start-bitrate=' + start + ';x-google-min-bitrate=300;x-google-max-bitrate=' + q.kbps;
+      const re = new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)');
+      if (re.test(sdp)) sdp = sdp.replace(re, (line, prm) => /x-google-start-bitrate/.test(prm) ? line : 'a=fmtp:' + pt + ' ' + prm + ';' + add);
+      else sdp = sdp.replace(new RegExp('(a=rtpmap:' + pt + ' [^\\r\\n]*\\r\\n)'), '$1a=fmtp:' + pt + ' ' + add + '\r\n');
+    });
+    const opus = (sdp.match(/a=rtpmap:(\d+) opus\/48000/i) || [])[1];
+    if (opus) {
+      const re = new RegExp('a=fmtp:' + opus + ' ([^\\r\\n]*)');
+      if (re.test(sdp)) sdp = sdp.replace(re, (l, prm) => 'a=fmtp:' + opus + ' ' + prm.replace(/;?useinbandfec=\d/, '') + ';useinbandfec=1;usedtx=0');
+    }
+  } catch (e) {}
+  return sdp;
+}
+// Bộ mã hóa: giữ khung hình đều (30fps), bitrate theo mức chất lượng
+function tuneSender(pc) {
+  if (!pc) return;
+  const q = Q();
+  pc.getSenders().forEach(sd => {
+    if (!sd.track || sd.track.kind !== 'video') return;
+    try {
+      const p = sd.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = q.kbps * 1000;
+      p.encodings[0].maxFramerate = 30;
+      p.encodings[0].scaleResolutionDownBy = 1;
+      p.degradationPreference = 'maintain-framerate';
+      sd.setParameters(p).catch(() => {});
+    } catch (e) {}
+  });
+}
+$('qSel').onchange = () => { if (camStream) camOn(); else Object.values(peers).forEach(p => tuneSender(p.pc)); };
+
 function addPeer(vid, info) {
   if (!camStream || peers[vid] || !adminPeer || !info || !info.peer) return;
   const ref = viewersRef.child(vid);
   console.log('[Live] có máy xin xem:', vid);
-  const call = adminPeer.call(info.peer, camStream);
+  const call = adminPeer.call(info.peer, camStream, { sdpTransform: sdpTune });
   if (!call) return;
   const pc = call.peerConnection;
   peers[vid] = { pc, call, ref }; camCount();
-  if (pc) pc.addEventListener('connectionstatechange', () => { console.log('[Live] máy', vid, pc.connectionState); if (pc.connectionState === 'failed') dropPeer(vid); });
+  setTimeout(() => tuneSender(pc), 1500);
+  if (pc) pc.addEventListener('connectionstatechange', () => { console.log('[Live] máy', vid, pc.connectionState); if (pc.connectionState === 'connected') tuneSender(pc); if (pc.connectionState === 'failed') dropPeer(vid); });
   call.on('stream', st => {
     const p = peers[vid];
     if (!p || p.audio || !st.getAudioTracks().length) return;
