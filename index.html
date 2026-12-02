@@ -269,6 +269,12 @@ async function camOn() {
 async function camLive() {
   if (!camStream && !(await camOn())) return;
   if (camSid) camStop(true);
+  if (!adminPeer || adminPeer.destroyed) {
+    $('btnCamLive').disabled = true; $('btnCamLive').textContent = '⏳ Đang kết nối...';
+    try { adminPeer = await startAdminPeer(); }
+    catch (e) { alert('Không kết nối được máy chủ PeerJS: ' + (e.type || e.message || e)); return; }
+    finally { $('btnCamLive').disabled = false; $('btnCamLive').textContent = '🔴 PHÁT LIVE WEBCAM'; }
+  }
   camSid = db.ref().push().key;
   db.ref(DB_ROOT + '/watchers').remove();
   const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
@@ -278,56 +284,61 @@ async function camLive() {
   hbTimer = setInterval(() => { if (camSid) liveRef.child('hb').set(Date.now()); }, 5000);
   camRef.onDisconnect().remove();
   viewersRef = camRef.child('viewers');
-  viewersRef.on('child_added', s => addPeer(s.key));
+  viewersRef.on('child_added', s => addPeer(s.key, s.val()));
+  viewersRef.on('child_changed', s => addPeer(s.key, s.val()));
   viewersRef.on('child_removed', s => dropPeer(s.key));
   $('btnCamLive').style.display = 'none'; $('btnCamStop').style.display = ''; $('camBadge').style.display = 'block';
 }
 
-async function addPeer(vid) {
-  if (!camStream || peers[vid]) return;
+// ===== Gọi tới từng máy xem bằng PeerJS (giống IDECO Meet) =====
+const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+let adminPeer = null;
+function loadPeerLib() {
+  return window.Peer ? Promise.resolve() : new Promise((ok, fail) => {
+    const sc = document.createElement('script'); sc.src = PEERJS_URL; sc.onload = ok; sc.onerror = fail; document.head.appendChild(sc);
+  });
+}
+function startAdminPeer() {
+  return loadPeerLib().then(() => new Promise((ok, fail) => {
+    const p = new Peer({ config: { iceServers: ICE, sdpSemantics: 'unified-plan' }, debug: 0 });
+    p.on('open', () => ok(p));
+    p.on('error', e => { console.warn('[Live] peer', e.type, e); if (!p.open) fail(e); });
+    p.on('disconnected', () => { if (adminPeer === p) { try { p.reconnect(); } catch (e) {} } });
+  }));
+}
+
+function addPeer(vid, info) {
+  if (!camStream || peers[vid] || !adminPeer || !info || !info.peer) return;
   const ref = viewersRef.child(vid);
-  const pc = new RTCPeerConnection({ iceServers: ICE });
-  const pending = [];
-  peers[vid] = { pc, ref }; camCount();
-  camStream.getTracks().forEach(t => pc.addTrack(t, camStream));
-  pc.onicecandidate = e => { if (e.candidate && peers[vid]) ref.child('candB').push(e.candidate.toJSON()); };
   console.log('[Live] có máy xin xem:', vid);
-  pc.onconnectionstatechange = () => { console.log('[Live] máy', vid, pc.connectionState); if (pc.connectionState === 'failed') dropPeer(vid); };
-  pc.ontrack = e => {
+  const call = adminPeer.call(info.peer, camStream);
+  if (!call) return;
+  const pc = call.peerConnection;
+  peers[vid] = { pc, call, ref }; camCount();
+  if (pc) pc.addEventListener('connectionstatechange', () => { console.log('[Live] máy', vid, pc.connectionState); if (pc.connectionState === 'failed') dropPeer(vid); });
+  call.on('stream', st => {
     const p = peers[vid];
-    if (!p || e.track.kind !== 'audio' || p.audio) return;
+    if (!p || p.audio || !st.getAudioTracks().length) return;
     const a = document.createElement('audio');
-    a.autoplay = true; a.srcObject = new MediaStream([e.track]);
+    a.autoplay = true; a.srcObject = st;
     a.muted = !$('ckHear').checked || !!p.mute;
     document.body.appendChild(a); p.audio = a;
     a.play().catch(() => {});
-  };
+  });
+  call.on('close', () => dropPeer(vid));
+  call.on('error', e => console.warn('[Live] call', e));
   ref.child('talk').on('value', s => {
     const p = peers[vid]; if (!p) return;
     const t = s.val();
     p.talk = t && t.on ? (t.name || 'Nhân viên') : null;
     renderTalk();
   });
-  try {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    if (!peers[vid]) return;
-    await ref.child('offer').set({ type: offer.type, sdp: offer.sdp });
-  } catch (e) { console.warn(e); dropPeer(vid); return; }
-  ref.child('answer').on('value', async s => {
-    const a = s.val();
-    if (!a || pc.currentRemoteDescription) return;
-    try { await pc.setRemoteDescription(a); pending.splice(0).forEach(c => pc.addIceCandidate(c).catch(() => {})); } catch (e) { console.warn(e); }
-  });
-  ref.child('candV').on('child_added', s => {
-    const c = s.val();
-    if (pc.remoteDescription) pc.addIceCandidate(c).catch(() => {}); else pending.push(c);
-  });
 }
 
 function dropPeer(vid) {
   const p = peers[vid]; if (!p) return;
-  p.ref.child('answer').off(); p.ref.child('candV').off(); p.ref.child('talk').off();
+  p.ref.child('talk').off();
+  try { p.call.close(); } catch (e) {}
   if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
   try { p.pc.close(); } catch (e) {}
   delete peers[vid]; camCount(); renderTalk();
@@ -365,6 +376,7 @@ function camStop(keepCamera) {
     if (liveState && liveState.type === 'cam' && liveState.camSession === camSid) liveRef.update({ active: false });
     camSid = null;
   }
+  if (!keepCamera && adminPeer) { try { adminPeer.destroy(); } catch (e) {} adminPeer = null; }
   $('btnCamLive').style.display = ''; $('btnCamStop').style.display = 'none'; $('camBadge').style.display = 'none';
   if (!keepCamera && camStream) {
     camStream.getTracks().forEach(t => t.stop()); camStream = null;
