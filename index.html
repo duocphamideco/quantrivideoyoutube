@@ -365,7 +365,7 @@ function startAdminPeer() {
 // ===== CHẤT LƯỢNG HÌNH =====
 const QUALITY = {
   low:  { w: 854,  h: 480,  kbps: 900,  min: 150, keep: 'maintain-framerate', hint: 'motion' },
-  mid:  { w: 1280, h: 720,  kbps: 2200, min: 250, keep: 'balanced',           hint: '' },
+  mid:  { w: 1280, h: 720,  kbps: 2000, min: 300, keep: 'balanced',           hint: '' },
   high: { w: 1920, h: 1080, kbps: 4000, min: 500, keep: 'balanced',           hint: 'detail' }
 };
 function Q() { return QUALITY[$('qSel') ? $('qSel').value : 'mid'] || QUALITY.mid; }
