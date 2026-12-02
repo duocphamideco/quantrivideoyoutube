@@ -38,6 +38,10 @@ button:hover{filter:brightness(1.1)}
 .wl{display:flex;flex-wrap:wrap;gap:8px}
 .w{background:#eef3fb;border:1px solid #cfdcf0;border-radius:20px;padding:6px 12px;font-size:13px;font-weight:600}
 .w small{color:var(--mut);font-weight:400;margin-left:4px}
+.force{display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:10px 12px;background:#fff4e0;border:1px solid #ffd08a;border-radius:8px;font-size:14px;cursor:pointer}
+.force input{width:auto;margin:3px 0 0}
+.w.done{background:#e8f5e9;border-color:#a5d6a7}
+.lockb{display:inline-block;margin-left:6px;font-size:11px;background:#fff4e0;color:#b26a00;border-radius:4px;padding:1px 6px;font-weight:700}
 .cam{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px;align-items:start}
 .prev{position:relative;width:100%;aspect-ratio:16/9;background:#111;border-radius:10px;overflow:hidden}
 .prev video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
@@ -73,6 +77,10 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
   <div class="card">
     <h2>👥 Người đang xem (<span id="wCount2">0</span>)</h2>
     <div class="wl" id="wList"><div class="empty">Chưa phát live</div></div>
+    <div id="doneBox" style="display:none;margin-top:14px">
+      <h2>✅ Đã xem hết (<span id="dCount">0</span>)</h2>
+      <div class="wl" id="dList"></div>
+    </div>
   </div>
 
   <div class="card">
@@ -105,6 +113,7 @@ select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;font:
     <h2>Thêm video YouTube</h2>
     <textarea id="links" placeholder="Dán nhiều link, mỗi dòng 1 link. Có thể thêm tiêu đề: link | tiêu đề&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx | Thông báo khuyến mãi"></textarea>
     <div class="row"><button id="btnAdd">➕ Thêm vào danh sách</button></div>
+    <label class="force"><input type="checkbox" id="ckForce"> 🔒 <b>Bắt buộc xem hết</b> – khóa nút tắt trên tivi cho đến khi video chạy xong (không tua, không tạm dừng)</label>
   </div>
 
   <div class="card">
@@ -161,7 +170,7 @@ function goLive(key) {
   if (camSid) camStop(true);
   db.ref(DB_ROOT + '/watchers').remove();
   const v = videos[key];
-  liveRef.set({ active: true, videoKey: key, url: v.url, title: v.title || '', startedAt: Date.now() });
+  liveRef.set({ active: true, videoKey: key, url: v.url, title: v.title || '', force: $('ckForce').checked, startedAt: Date.now() });
 }
 function del(key) {
   if (!confirm('Xóa video này?')) return;
@@ -179,6 +188,7 @@ function render() {
       <img src="https://img.youtube.com/vi/${esc(v.ytId)}/mqdefault.jpg" alt="">
       <div class="info"><b>${esc(v.title || 'Video ' + v.ytId)}</b><small>${esc(v.url)}</small></div>
       <div class="acts">
+        ${isLive && liveState.force ? '<span class="lockb">🔒 xem hết</span>' : ''}
         ${isLive ? '<button class="b-gry" onclick="liveRef.update({active:false})">⏹ Dừng</button>'
                  : `<button class="b-grn" onclick="goLive('${k}')">🔴 LIVE</button>`}
         <button class="b-red" onclick="del('${k}')">🗑 Xóa</button>
@@ -192,19 +202,36 @@ liveRef.on('value', s => {
   const on = liveState && liveState.active;
   $('dot').classList.toggle('on', !!on);
   watchSession();
-  $('stTxt').textContent = on ? (liveState.type === 'cam' ? 'ĐANG LIVE WEBCAM: ' + (liveState.title || '') : 'ĐANG LIVE: ' + (liveState.title || liveState.url)) : 'Không phát';
+  $('stTxt').textContent = on ? (liveState.type === 'cam' ? 'ĐANG LIVE WEBCAM: ' + (liveState.title || '') : 'ĐANG LIVE: ' + (liveState.title || liveState.url) + (liveState.force ? ' 🔒 bắt buộc xem hết' : '')) : 'Không phát';
   render();
 });
 
 // ===== ĐẾM MÁY ĐANG XEM =====
 let watchers = {}, wRef = null, curW = null;
+let doneRef = null, doneList = {};
 function watchSession() {
   const sid = liveState && liveState.active ? String(liveState.startedAt) : null;
   if (sid === curW) return;
   if (wRef) wRef.off();
-  wRef = null; watchers = {}; curW = sid;
-  if (sid) { wRef = db.ref(DB_ROOT + '/watchers/' + sid); wRef.on('value', s => { watchers = s.val() || {}; renderW(); }); }
-  renderW();
+  if (doneRef) doneRef.off();
+  wRef = null; doneRef = null; watchers = {}; doneList = {}; curW = sid;
+  if (sid) {
+    wRef = db.ref(DB_ROOT + '/watchers/' + sid); wRef.on('value', s => { watchers = s.val() || {}; renderW(); });
+    if (liveState.force) { db.ref(DB_ROOT + '/done').remove(); doneRef = db.ref(DB_ROOT + '/done/' + sid); doneRef.on('value', s => { doneList = s.val() || {}; renderD(); }); }
+  }
+  renderW(); renderD();
+}
+function renderD() {
+  const show = !!(curW && liveState && liveState.force);
+  $('doneBox').style.display = show ? '' : 'none';
+  if (!show) return;
+  const list = Object.values(doneList).sort((a, b) => (a.t || 0) - (b.t || 0));
+  $('dCount').textContent = list.length;
+  let n = 0;
+  $('dList').innerHTML = list.length ? list.map(w => {
+    const tm = w.t ? new Date(w.t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `<span class="w done">${w.device === 'mobile' ? '📱' : '💻'} ${w.name ? esc(w.name) : 'Máy ' + (++n)}<small>xong ${tm}</small></span>`;
+  }).join('') : '<div class="empty">Chưa có ai xem hết</div>';
 }
 function renderW() {
   const list = Object.values(watchers).sort((a, b) => (a.t || 0) - (b.t || 0));
@@ -260,6 +287,7 @@ async function camOn() {
     camStream.getVideoTracks().forEach(t => { try { t.contentHint = 'motion'; } catch (e) {} });   // ưu tiên chuyển động mượt
     $('camPrev').srcObject = camStream; $('camPh').style.display = 'none';
     Object.values(peers).forEach(p => tuneSender(p.pc));
+    warmPeer();
     renderTalk();
     listDevices();
     // đổi camera/micro khi đang phát
@@ -282,7 +310,7 @@ async function camLive() {
   db.ref(DB_ROOT + '/watchers').remove();
   const camRef = db.ref(DB_ROOT + '/cam/' + camSid);
   // 1) Bật tivi ngay
-  liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now() })
+  liveRef.set({ active: true, type: 'cam', camSession: camSid, title: $('camTitle').value.trim(), startedAt: Date.now(), hb: Date.now() })
     .catch(e => alert('Không ghi được lên Firebase: ' + e.message));
   liveRef.onDisconnect().update({ active: false });   // đóng trang quản trị thì tự dừng
   clearInterval(hbTimer);
@@ -293,15 +321,11 @@ async function camLive() {
   viewersRef.on('child_changed', s => addPeer(s.key, s.val()));
   viewersRef.on('child_removed', s => dropPeer(s.key));
   $('btnCamLive').style.display = 'none'; $('btnCamStop').style.display = ''; $('camBadge').style.display = 'block';
-  // 2) Kết nối PeerJS song song, xong thì gọi tới các máy đang chờ
-  if (!adminPeer || adminPeer.destroyed || adminPeer.disconnected) {
-    $('peerSt').textContent = '⏳ Đang kết nối máy chủ truyền hình...';
-    const slow = setTimeout(() => { if (!adminPeer || !adminPeer.open) $('peerSt').textContent = '⚠️ Máy chủ truyền hình (PeerJS) chưa phản hồi – kiểm tra mạng'; }, 12000);
-    try { adminPeer = await startAdminPeer(); }
-    catch (e) { clearTimeout(slow); $('peerSt').textContent = '⚠️ Không kết nối được PeerJS: ' + (e.type || e.message || e); return; }
-    clearTimeout(slow);
-  }
-  $('peerSt').textContent = '✅ Đã sẵn sàng truyền hình';
+  // 2) Kết nối PeerJS (thường đã sẵn từ lúc bật webcam), xong thì gọi tới các máy đang chờ
+  const slow = setTimeout(() => { if (!adminPeer || !adminPeer.open) $('peerSt').textContent = '⚠️ Máy chủ truyền hình (PeerJS) chưa phản hồi – kiểm tra mạng'; }, 12000);
+  try { await warmPeer(); } catch (e) { clearTimeout(slow); return; }
+  clearTimeout(slow);
+  $('peerSt').textContent = '✅ Đang phát';
   if (camSid !== mySid || !viewersRef) return;
   viewersRef.once('value', s => s.forEach(c => { addPeer(c.key, c.val()); }));
 }
@@ -313,6 +337,16 @@ function loadPeerLib() {
   return window.Peer ? Promise.resolve() : new Promise((ok, fail) => {
     const sc = document.createElement('script'); sc.src = PEERJS_URL; sc.onload = ok; sc.onerror = fail; document.head.appendChild(sc);
   });
+}
+// Kết nối sẵn máy chủ PeerJS ngay khi bật webcam → bấm LIVE là phát liền
+let warming = null;
+function warmPeer() {
+  if (adminPeer && !adminPeer.destroyed && !adminPeer.disconnected) return Promise.resolve(adminPeer);
+  if (warming) return warming;
+  $('peerSt').textContent = '⏳ Đang kết nối máy chủ truyền hình...';
+  warming = startAdminPeer().then(p => { adminPeer = p; warming = null; $('peerSt').textContent = '✅ Sẵn sàng phát'; return p; })
+    .catch(e => { warming = null; $('peerSt').textContent = '⚠️ Không kết nối được PeerJS: ' + (e.type || e.message || e); throw e; });
+  return warming;
 }
 function startAdminPeer() {
   return loadPeerLib().then(() => new Promise((ok, fail) => {
